@@ -74,7 +74,8 @@ def check_some(db: DB, searcher: verify.Searcher, deadline: float) -> int:
     p2 = sum(1 for r in results if r["priority"] == 2)
     log.info("Checked %d leads: %d no website, %d website needs work, %d good website (skipped)",
              len(results), p1, p2, len(results) - p1 - p2)
-    return len(results)
+    # Shops taken, not saved: when searches are blocked a round can save nothing, but the next one takes new shops.
+    return len(no_site) + len(has_site)
 
 
 def run(minutes: float, wait: bool = False, plan: bool = False):

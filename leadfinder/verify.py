@@ -318,12 +318,14 @@ def check(lead: dict, searcher: Searcher) -> dict | None:
             area = lead.get("locality") if (lead.get("locality") or "").lower() != lead["city"].lower() else ""
             query = " ".join(x for x in (lead["name"], area, lead["city"]) if x)
             results = searcher.search(query, SEARCH_REGION.get(lead["country"], "wt-wt"))
-            if results is None:
-                return None
             key = distinct_key(lead["name"]) or name_key(lead["name"])
-            if not any(key in name_key(r.get("title", "") + " " + r.get("href", "")) for r in results):
-                return None  # none of the results is about this shop: a weak search, try again another day
-            own, found_socials, unsure = find_own_site(lead, results)
+            about_shop = [r for r in results or [] if key in name_key(r.get("title", "") + " " + r.get("href", ""))]
+            if about_shop:
+                own, found_socials, unsure = find_own_site(lead, results)
+            elif status == "dead":
+                unsure = True  # we opened their listed website ourselves and it's down: true with or without a search
+            else:
+                return None  # search blocked, or nothing about this shop: try again another day
             if own and not belongs(own, lead):  # e.g. a same-name clinic in another city
                 own, unsure = None, True
         socials += found_socials
