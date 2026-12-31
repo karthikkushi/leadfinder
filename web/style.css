@@ -116,6 +116,11 @@ label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(-
 .stat { background: var(--surface-2); border-radius: 14px; padding: 10px 12px; }
 .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
 .stat span { font-size: 12px; color: var(--muted); }
+.waiting { display: flex; width: 100%; align-items: center; gap: 12px; margin: 8px 0 0; padding: 14px 16px; border: 0; border-radius: 16px;
+  background: var(--primary); color: var(--on-primary); font: inherit; text-align: left; cursor: pointer; }
+.waiting svg { flex: none; width: 24px; height: 24px; }
+.waiting span { font-size: 14px; line-height: 1.4; }
+.waiting b { display: block; font-size: 16px; }
 .section-title { display: flex; align-items: baseline; justify-content: space-between; margin: 22px 2px 10px; }
 .section-title h2 { font-size: 16px; }
 .section-title span { font-size: 13px; color: var(--muted); }

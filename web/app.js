@@ -4,6 +4,7 @@
   const CAT = Object.fromEntries(META.categories.map((c) => [c.key, c.label]));
   const COUNTRY = Object.fromEntries(META.countries.map((c) => [c.code, c]));
   const PAGE = 30;
+  const EARLIER = 20;
   const $ = (s, root = document) => root.querySelector(s);
   const store = {
     get(k, d = null) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
@@ -178,16 +179,22 @@
         <div class="stat"><b>${S.summary.callbacks_due}</b><span>callbacks due</span></div>
         <div class="stat"><b>${S.summary.won}</b><span>clients won</span></div>
       </div>`;
+    // Shops already spoken to, or tried, are worth more than new ones: they go on top.
+    const due = S.summary.callbacks_due || 0;
+    $("#waiting").innerHTML = due ? `<button class="waiting" data-waiting>${icon("clock")}
+      <span><b>${due} follow-up ${due === 1 ? "call is" : "calls are"} due</b>Interested, call back later, or no answer last time. Start here.</span></button>` : "";
+    const left = S.summary.hot_earlier || 0;
+    if ($("#earlier-count") && left) $("#earlier-count").textContent = `${left.toLocaleString("en-IN")} shops`;
   }
   async function viewToday() {
     const v = $("#view");
-    v.innerHTML = `<section class="hero" id="today-hero"><div class="skeleton" style="height:120px;border:0"></div></section>
+    v.innerHTML = `<div id="waiting"></div><section class="hero" id="today-hero"><div class="skeleton" style="height:120px;border:0"></div></section>
       <div id="today-list">${skeleton(3)}</div><div id="earlier"></div>`;
     renderTodayHeader();
     try {
       const [today, earlier] = await Promise.all([
         rpc("app_list", { p_view: "today", p_country: S.country, p_limit: 50 }),
-        rpc("app_list", { p_view: "earlier", p_country: S.country, p_limit: 20 }),
+        rpc("app_list", { p_view: "earlier", p_country: S.country, p_limit: EARLIER }),
       ]);
       if (S.tab !== "today") return;
       remember(today); remember(earlier);
@@ -195,11 +202,28 @@
         ? `<div class="list">${today.map(card).join("")}</div>`
         : emptyBox("No hot leads yet today", "Fresh leads arrive every morning at about 9 AM. Meanwhile, open All leads.", "flame");
       $("#earlier").innerHTML = earlier.length ? `<div class="section-title"><h2>Still to call from earlier days</h2>
-          <span>${earlier.length}${earlier.length === 20 ? "+" : ""}</span></div><div class="list">${earlier.map(card).join("")}</div>` : "";
+          <span id="earlier-count">${earlier.length}${earlier.length === EARLIER ? "+" : ""}</span></div><div class="list" id="earlier-list">${earlier.map(card).join("")}</div>
+          <button id="earlier-more" class="btn ghost wide" style="margin-top:12px" ${earlier.length < EARLIER ? "hidden" : ""}>Show more</button>` : "";
+      renderTodayHeader();
     } catch (e) {
       $("#today-list").innerHTML = errorBox(e.message);
     }
   }
+
+  $("#view").addEventListener("click", async (e) => {
+    if (e.target.closest("[data-waiting]")) return go("callbacks");
+    const more = e.target.closest("#earlier-more");
+    if (!more) return;
+    more.disabled = true;
+    try {
+      const rows = await rpc("app_list", { p_view: "earlier", p_country: S.country, p_limit: EARLIER, p_offset: $("#earlier-list").children.length });
+      if (!more.isConnected) return; // moved to another tab meanwhile
+      remember(rows);
+      $("#earlier-list").insertAdjacentHTML("beforeend", rows.map(card).join(""));
+      more.hidden = rows.length < EARLIER;
+    } catch (err) { toast(err.message); }
+    more.disabled = false;
+  });
 
   // ---------- All leads ----------
   const QUALITY = [["A", "Best"], ["AB", "Best + good"], ["", "All"], ["nosite", "No website"], ["weaksite", "Website needs work"]];
@@ -255,10 +279,11 @@
   }
 
   // ---------- Callbacks & Results ----------
-  async function simpleList(view, emptyTitle, emptyText, ic) {
+  async function simpleList(view, emptyTitle, emptyText, ic, first = null) {
     $("#view").innerHTML = `<div id="simple-list">${skeleton(3)}</div>`;
     try {
       const rows = await rpc("app_list", { p_view: view, p_country: S.country, p_limit: 100 });
+      if (first) rows.sort((a, b) => first(b) - first(a)); // the rest keeps the database's order
       if (!["callbacks", "results"].includes(S.tab)) return;
       remember(rows);
       $("#simple-list").innerHTML = rows.length ? `<div class="list">${rows.map(card).join("")}</div>` : emptyBox(emptyTitle, emptyText, ic);
@@ -267,8 +292,8 @@
     }
   }
   function viewCallbacks() {
-    simpleList("callbacks", "No follow-ups", "Shops you need to call again show up here: no answer, call me later, sample sent and interested.", "clock")
-      .then(() => { $("#view").insertAdjacentHTML("afterbegin", `<div class="section-title"><h2>Follow-ups</h2><span>soonest first</span></div>`); });
+    simpleList("callbacks", "No follow-ups", "Shops you need to call again show up here: no answer, call me later, sample sent and interested.", "clock", (l) => !!followDue(l))
+      .then(() => { $("#view").insertAdjacentHTML("afterbegin", `<div class="section-title"><h2>Follow-ups</h2><span>interested first</span></div>`); });
   }
   function viewResults() {
     const tabs = [["interested", "Interested"], ["won", "Won"], ["done", "Closed"], ["stats", "Stats"]];
@@ -349,13 +374,19 @@
     const why = (l.reasons || []).filter((r) => !/^(No website|Their website|Website needs|Checked:)/.test(r)).slice(0, n);
     return why.length ? `<ul class="why">${why.map((r) => `<li>${icon("check")}<span>${esc(r)}</span></li>`).join("")}</ul>` : "";
   }
+  /** "Sat, 3:30 pm" within the week, "since 10 Oct" for a follow-up that was missed. */
+  function whenText(iso) {
+    const d = new Date(iso), days = (d - Date.now()) / 864e5;
+    if (days < -1) return `since ${d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`;
+    return d.toLocaleString("en-IN", days > 6 ? { day: "numeric", month: "short" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+  }
   function card(l) {
     const [st, cls] = statusTag(l);
     const tier = { A: ["Best lead", "tA"], B: ["Good lead", "tB"] }[l.tier];
     const done = l.stage !== "new" || (l.call_count > 0 && S.tab === "today");
     const cb = ["callback", "interested"].includes(l.stage) && l.callback_at
-      ? `<span class="tag outcome">${icon("clock", "i")} ${esc(new Date(l.callback_at).toLocaleString("en-IN", { weekday: "short", hour: "numeric", minute: "2-digit" }))}</span>` : "";
-    const last = l.last_outcome && !cb ? `<span class="tag outcome">${esc(OUTCOME[l.last_outcome] || l.last_outcome)}</span>` : "";
+      ? `<span class="tag outcome">${icon("clock", "i")} ${esc(whenText(l.callback_at))}</span>` : "";
+    const last = l.last_outcome ? `<span class="tag outcome">${esc(OUTCOME[l.last_outcome] || l.last_outcome)}</span>` : "";
     const digits = (l.phone_intl || "").replace(/\D/g, "");
     const kit = l.stage === "interested" && kitLink(l);
     return `
